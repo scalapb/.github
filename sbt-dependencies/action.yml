@@ -1,0 +1,56 @@
+name: Cache sbt downloads
+description: Reuse dependency downloads and add Google's Maven Central mirror on hosted runners.
+inputs:
+  scope:
+    description: Group jobs with similar dependency sets.
+    default: build
+runs:
+  using: composite
+  steps:
+    - name: Configure dependency resolution
+      shell: bash
+      id: config
+      env:
+        SCOPE: ${{ inputs.scope }}
+        BUILD_HASH: ${{ hashFiles('**/*.sbt', '**/build.properties', '**/project/**/*.scala', '**/.scalafmt.conf') }}
+      run: |
+        mkdir -p "$HOME/.sbt"
+        # Keep project resolvers and local Ivy publications available to scripted tests.
+        if [[ ! -e "$HOME/.sbt/repositories" ]]; then
+          cp "$GITHUB_ACTION_PATH/repositories" "$HOME/.sbt/repositories"
+        fi
+        if [[ -z ${COURSIER_REPOSITORIES:-} ]]; then
+          echo 'COURSIER_REPOSITORIES=ivy2Local|https://maven-central.storage-download.googleapis.com/maven2|central' >> "$GITHUB_ENV"
+        fi
+        prefix="sbt-deps-v1-$RUNNER_OS-$RUNNER_ARCH-"
+        {
+          echo "key=$prefix$SCOPE-$BUILD_HASH"
+          echo 'restore<<END'
+          echo "$prefix$SCOPE-"
+          echo "$prefix"
+          echo END
+        } >> "$GITHUB_OUTPUT"
+
+    # Branch and PR caches are isolated. Only populate the shared default-branch cache.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      with:
+        key: ${{ steps.config.outputs.key }}
+        restore-keys: ${{ steps.config.outputs.restore }}
+        path: |
+          ~/.sbt/boot
+          ~/.ivy2/cache
+          ~/.cache/coursier/v1
+          ~/Library/Caches/Coursier/v1
+          ~/AppData/Local/Coursier/Cache/v1
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      with:
+        key: ${{ steps.config.outputs.key }}
+        restore-keys: ${{ steps.config.outputs.restore }}
+        path: |
+          ~/.sbt/boot
+          ~/.ivy2/cache
+          ~/.cache/coursier/v1
+          ~/Library/Caches/Coursier/v1
+          ~/AppData/Local/Coursier/Cache/v1
